@@ -62,13 +62,13 @@ export default async function ProductsPage({
   ]);
 
   const games = gameResult.data ?? [];
+  const gameById = new Map(games.map((game) => [game.id, game]));
   const categories = (categoryResult.data ?? []).filter((category) =>
-    games.some((game) => game.id === category.game_id),
+    gameById.has(category.game_id),
   );
   const categoryById = new Map(
     categories.map((category) => [category.id, category]),
   );
-  const gameById = new Map(games.map((game) => [game.id, game]));
   const selectedGame = games.find((game) => game.slug === params.jogo);
   const q = (params.q ?? "").slice(0, 100);
   const effectiveGame = selectedGame;

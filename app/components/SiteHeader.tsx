@@ -3,17 +3,14 @@ import Link from "next/link";
 import CartButton from "./CartButton";
 import AccountMenu from "./AccountMenu";
 import HeaderMobileMenu from "./HeaderMobileMenu";
-import { createClient } from "@/lib/supabase/server";
+import { getStoreViewer, viewerIsAdmin } from "@/lib/store-viewer";
 
 import StoreNav from "./StoreNav";
 import Icon from "./Icon";
 const DEFAULT_DISCORD_INVITE = "https://discord.gg/qQkQzKng3";
 
 export default async function SiteHeader() {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const { client: supabase, user } = await getStoreViewer();
   const discordUrl =
     process.env.NEXT_PUBLIC_DISCORD_INVITE_URL?.trim() ||
     DEFAULT_DISCORD_INVITE;
@@ -21,19 +18,15 @@ export default async function SiteHeader() {
   let profile: { nickname: string; avatar_url: string | null } | null = null;
 
   if (user) {
-    const [{ data: admin }, { data: userProfile }] = await Promise.all([
-      supabase
-        .from("admins")
-        .select("role")
-        .eq("user_id", user.id)
-        .maybeSingle(),
+    const [admin, { data: userProfile }] = await Promise.all([
+      viewerIsAdmin(),
       supabase
         .from("profiles")
         .select("nickname,avatar_url")
         .eq("id", user.id)
         .maybeSingle(),
     ]);
-    isAdmin = Boolean(admin && ["owner", "admin"].includes(admin.role));
+    isAdmin = admin;
     profile = userProfile;
   }
 

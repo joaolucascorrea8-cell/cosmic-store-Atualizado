@@ -76,6 +76,15 @@ const otherCategory={...cat,id:'40000000-0000-4000-8000-000000000002',game_id:ot
 products[1].category_id=otherCategory.id;
 assert.deepEqual(productLinks(await pageHtml('/king-legacy/frutas')),['/produto/fruta-1']);assert.ok(!productLinks(await pageHtml(categoryPath)).includes('/produto/fruta-1'));
 const gamePage=await pageHtml('/blox-fruits');assert.match(gamePage,/59 produtos/);
+// Counts are embedded in category rows; an inactive product cannot increase its game's total.
+products[0].is_active=false;
+trace.length=0;
+const explorer=await pageHtml('/jogos');
+assert.match(explorer,/58 produtos no catálogo/);
+assert.match(explorer,/1 produtos no catálogo/);
+assert.equal(trace.filter(row=>row.path==='/rest/v1/products').length,0);
+assert.ok(trace.some(row=>row.path==='/rest/v1/categories' && new URLSearchParams(row.query).get('products.is_active')==='eq.true'));
+products[0].is_active=true;
 products[1].category_id=cat.id;fixtureGames.pop();fixtureCategories.pop();publicChecks.push('slugs de categoria iguais e contagens respeitam o jogo');
 // Dados comerciais devem continuar frescos entre requisições, inclusive após imagens em cache.
 const original={price:products[0].price,stock:products[0].stock};products[0].price=37;products[0].stock=0;

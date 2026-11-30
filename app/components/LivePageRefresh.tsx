@@ -114,12 +114,12 @@ export default function LivePageRefresh() {
           .order("scope");
         if (disposed) return;
         const next = JSON.stringify(data);
-        // Time-based combos also expire without a database mutation.
+        // Reconcile after missed events, even when the version appears unchanged.
         if (
           error ||
           !data?.length ||
           (versions && next !== versions) ||
-          Date.now() - lastRefresh >= 60000
+          Date.now() - lastRefresh >= (config.maxRefreshAgeMs ?? 60_000)
         )
           schedule();
         if (!error && data?.length) versions = next;
