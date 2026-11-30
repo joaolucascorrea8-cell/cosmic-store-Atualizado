@@ -34,7 +34,7 @@ async function renderCatalogImage(request: Request, root: string | undefined, fe
     const metadata = await sharp(input, { limitInputPixels: 20000000 }).metadata();
     if (!["png", "jpeg", "webp"].includes(metadata.format ?? "")) return new Response("Formato inválido", { status: 415 });
     const output = await sharp(input, { limitInputPixels: 20000000 }).rotate()
-      .resize({ width, withoutEnlargement: true }).webp({ lossless: true, effort: 3 }).toBuffer();
+      .resize({ width, withoutEnlargement: true }).webp({ lossless: true, effort: 1 }).toBuffer();
     return new Response(new Uint8Array(output), { headers: {
       "Content-Type": "image/webp", "X-Content-Type-Options": "nosniff",
       "Cache-Control": "public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800",
@@ -46,9 +46,23 @@ type ImageResult = { body: Uint8Array; status: number; headers: Headers; expires
 
 // Só imagens públicas: não guarda sessões, URLs assinadas, preços ou estoque.
 // O cache local é menor que o prazo HTTP existente e não depende de persistência na Vercel.
-export function createCatalogImageResponder({ now = Date.now, ttlMs = 60_000, maxBytes = 16 * 1024 * 1024, maxEntries = 64 } = {}) {
+export function createCatalogImageResponder({ now = Date.now, ttlMs = 15 * 60_000, maxBytes = 16 * 1024 * 1024, maxEntries = 64 } = {}) {
   const completed = new Map<string, ImageResult>();
   const pending = new Map<string, Promise<ImageResult>>();
+  // Limit expensive origin misses per instance. Hits and identical in-flight work bypass the queue.
+  const waiting: Array<() => void> = [];
+  let rendering = 0;
+  async function renderWhenReady(request: Request, root: string, fetcher: typeof fetch) {
+    if (rendering < 8) rendering++;
+    else await new Promise<void>(resolve => waiting.push(resolve));
+    try {
+      return await renderCatalogImage(request, root, fetcher);
+    } finally {
+      const resume = waiting.shift();
+      if (resume) resume();
+      else rendering--;
+    }
+  }
   let bytes = 0;
   function remove(key: string) {
     const entry = completed.get(key);
@@ -74,8 +88,14 @@ export function createCatalogImageResponder({ now = Date.now, ttlMs = 60_000, ma
     else {
       let work = pending.get(key);
       if (!work) {
+        if (pending.size >= 64) {
+          return new Response("Tente novamente em instantes", {
+            status: 503,
+            headers: { "Cache-Control": "no-store", "Retry-After": "2" },
+          });
+        }
         work = (async () => {
-          const response = await renderCatalogImage(request, root, fetcher);
+          const response = await renderWhenReady(request, root, fetcher);
           const body = new Uint8Array(await response.arrayBuffer());
           const headers = new Headers(response.headers);
           if (response.status === 200) headers.set("ETag", `"${createHash("sha256").update(body).digest("hex")}"`);
@@ -83,7 +103,7 @@ export function createCatalogImageResponder({ now = Date.now, ttlMs = 60_000, ma
           remember(key, rendered);
           return rendered;
         })().finally(() => { if (pending.get(key) === work) pending.delete(key); });
-        if (pending.size < 16) pending.set(key, work);
+        pending.set(key, work);
       }
       result = await work;
     }

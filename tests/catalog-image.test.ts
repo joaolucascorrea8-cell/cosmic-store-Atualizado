@@ -80,3 +80,42 @@ test("erro compartilhado não fica em cache nem impede tentativa posterior váli
   assert.equal((await respond(request('file=retry.png&w=16'),root,fetcher)).status,415);
   assert.equal((await respond(request('file=retry.png&w=16'),root,fetcher)).status,200);assert.equal(reads,2);
 });
+
+test("uma rajada compartilha variantes, limita origens e libera a fila após falha", async () => {
+  const respond = createCatalogImageResponder();
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let reads = 0;
+  const unavailable: typeof fetch = async () => {
+    reads++;
+    await gate;
+    return new Response(null, { status: 404 });
+  };
+  const requests = Array.from({ length: 64 }, (_, i) =>
+    respond(request(`file=item-${i}.png&w=384`), root, unavailable));
+  const duplicate = respond(request("file=item-63.png&w=384"), root, unavailable);
+  const busy = await respond(request("file=extra.png&w=384"), root, unavailable);
+  assert.equal(busy.status, 503);
+  assert.equal(busy.headers.get("cache-control"), "no-store");
+  assert.equal(reads, 8);
+  release();
+  for (const response of await Promise.all([...requests, duplicate])) assert.equal(response.status, 404);
+  assert.equal(reads, 64);
+  assert.equal((await respond(request("file=extra.png&w=384"), root, unavailable)).status, 404);
+});
+
+test("uma instância quente reutiliza o resultado entre leituras espaçadas por dois minutos", async () => {
+  let clock = 0;
+  let reads = 0;
+  const source = await sharp({create:{width:16,height:16,channels:3,background:"#453262"}}).png().toBuffer();
+  const respond = createCatalogImageResponder({now: () => clock});
+  for (let i = 0; i < 5; i++) {
+    const response = await respond(request("file=warm.png&w=64"), root, async () => {
+      reads++;
+      return new Response(source);
+    });
+    assert.equal(response.status, 200);
+    clock += 120_000;
+  }
+  assert.equal(reads, 1);
+});

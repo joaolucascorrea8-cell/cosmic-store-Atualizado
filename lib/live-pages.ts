@@ -2,8 +2,11 @@ export type LivePageConfig = {
   scopes: string[];
   tables: string[];
   pollMs: number;
+  maxRefreshAgeMs?: number;
 };
 const catalog = { scopes: ["catalog", "reviews"], tables: [], pollMs: 30000 };
+// Signals cover product, price and inventory changes. Periodically reconcile missed events.
+const publicCatalog = { ...catalog, maxRefreshAgeMs: 5 * 60_000 };
 export function livePageConfig(pathname: string): LivePageConfig | null {
   if (pathname === "/admin/robux/contas")
     return { scopes: [], tables: [], pollMs: 90000 };
@@ -58,7 +61,7 @@ export function livePageConfig(pathname: string): LivePageConfig | null {
     pathname === "/produtos" ||
     /^\/produto\/[^/]+$/.test(pathname)
   )
-    return catalog;
+    return publicCatalog;
   if (pathname === "/avaliacoes")
     return { scopes: ["reviews"], tables: [], pollMs: 30000 };
   const first = pathname.split("/")[1];
@@ -82,7 +85,8 @@ export function livePageConfig(pathname: string): LivePageConfig | null {
     "reembolso",
     "servidores",
   ];
+  if (first === "robux") return catalog; // Supplier rates change independently of the catalog.
   return first && !fixed.includes(first) && !first.includes(".")
-    ? catalog
+    ? publicCatalog
     : null;
 }

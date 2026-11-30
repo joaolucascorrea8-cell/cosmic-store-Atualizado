@@ -43,15 +43,11 @@ export default async function GamePage({
   const client = await createClient();
   const game = await getGame(jogoSlug);
   if (!game) notFound();
-  const [{ data: categories, error }, { data: counts }] = await Promise.all([
-    client.from("categories")
-      .select("id,name,slug,image_url,display_order")
-      .eq("game_id", game.id)
-      .order("display_order", { ascending: true }).order("name"),
-    client.from("products")
-      .select("category_id,categories!inner()")
-      .eq("is_active", true).eq("categories.game_id", game.id),
-  ]);
+  const { data: categories, error } = await client.from("categories")
+    .select("id,name,slug,image_url,display_order,products(count)")
+    .eq("game_id", game.id)
+    .eq("products.is_active", true)
+    .order("display_order", { ascending: true }).order("name");
   return (
     <div className="min-h-screen">
       <SiteHeader />
@@ -116,7 +112,7 @@ export default async function GamePage({
                 name={category.name}
                 imageUrl={category.image_url}
                 eyebrow={game.name}
-                description={`${counts?.filter((p) => p.category_id === category.id).length ?? 0} produtos · Explorar categoria`}
+                description={`${category.products[0]?.count ?? 0} produtos · Explorar categoria`}
               />
             ))}
           </div>

@@ -1,14 +1,11 @@
 import FloatingChat from "./FloatingChat";
-import { createClient } from "@/lib/supabase/server";
+import { getStoreViewer, viewerIsAdmin } from "@/lib/store-viewer";
 
 export default async function FloatingChatServer() {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const { client: supabase, user } = await getStoreViewer();
   if (!user) return null;
 
-  const [{ data: unread }, { data: admin }] = await Promise.all([
+  const [{ data: unread }, isAdmin] = await Promise.all([
     supabase
       .from("notifications")
       .select("id,title,body,link,created_at")
@@ -16,14 +13,14 @@ export default async function FloatingChatServer() {
       .is("read_at", null)
       .order("created_at", { ascending: false })
       .limit(100),
-    supabase.from("admins").select("role").eq("user_id", user.id).maybeSingle(),
+    viewerIsAdmin(),
   ]);
 
   return (
     <FloatingChat
       initialNotifications={unread ?? []}
       userId={user.id}
-      isAdmin={Boolean(admin && ["owner", "admin"].includes(admin.role))}
+      isAdmin={isAdmin}
     />
   );
 }
