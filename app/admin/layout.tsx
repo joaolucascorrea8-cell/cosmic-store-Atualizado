@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { createClient } from "@/lib/supabase/server";
+import { getStoreViewer, viewerIsAdmin } from "@/lib/store-viewer";
 import AdminNav from "./components/AdminNav";
 import AdminLiveAlerts from "./components/AdminLiveAlerts";
 import AdminNotificationReadMarker from "./components/AdminNotificationReadMarker";
@@ -14,19 +14,9 @@ export default async function AdminLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const supabase = await createClient();
-  const {
-    data: { user },
-    error: authError,
-  } = await supabase.auth.getUser();
-  if (authError || !user) redirect("/login?next=/admin");
-  const { data: admin, error } = await supabase
-    .from("admins")
-    .select("role")
-    .eq("user_id", user.id)
-    .maybeSingle();
-  if (error || !admin || !["owner", "admin"].includes(admin.role))
-    redirect("/");
+  const { client: supabase, user, error } = await getStoreViewer();
+  if (error || !user) redirect("/login?next=/admin");
+  if (!(await viewerIsAdmin())) redirect("/");
   const [orders, support, reports] = await Promise.all([
     supabase
       .from("orders")

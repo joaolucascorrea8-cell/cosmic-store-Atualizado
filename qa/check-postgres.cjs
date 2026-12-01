@@ -45,7 +45,13 @@ async function check(scenario, fn) { await fn(); results.push({ scenario, status
     const before = JSON.parse(sql(snapshotQuery));
     // Reproduz ACLs diretas que podem existir mesmo após REVOKE de PUBLIC.
     sql("grant execute on function public.set_product_display_order(uuid[]),public.set_game_display_order(uuid[]),public.set_category_display_order(uuid,uuid[]) to anon,authenticated");
-    for (const f of files.filter(f => f >= '202611120001')) sql(readFileSync('supabase/migrations/' + f, 'utf8'));
+    for (const f of files.filter(f => f >= '202611120001')) {
+      const migrate = () => sql(readFileSync('supabase/migrations/' + f, 'utf8'));
+      if (f.endsWith('_optimize_owner_policy_checks.sql')) {
+        await check('29 políticas equivalentes, papéis isolados, RPCs e InitPlan no PostgreSQL', () =>
+          require('./check-policy-optimization.cjs')({ sql, migrate, ids, create }));
+      } else migrate();
+    }
     await check('upgrade preserva pedidos, itens e estoque históricos sem notificações ou conciliação inventadas', async () => {
       assert.deepEqual(JSON.parse(sql(snapshotQuery)), before);
       assert.equal(sql('select count(*) from public.order_email_jobs'), '0');

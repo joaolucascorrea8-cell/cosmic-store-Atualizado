@@ -1,5 +1,5 @@
 const trace=[],errors=[],external=[];
-server.on('request',(req,res)=>{const started=performance.now();res.once('finish',()=>{const u=new URL(req.url,api);if(u.pathname.startsWith('/rest/v1/'))trace.push({path:u.pathname,query:u.search,durationMs:Math.round(performance.now()-started)});});});
+server.on('request',(req,res)=>{const started=performance.now();res.once('finish',()=>{const u=new URL(req.url,api);if(u.pathname.startsWith('/rest/v1/'))trace.push({path:u.pathname,query:u.search,exactCount:String(req.headers.prefer).includes('count=exact'),durationMs:Math.round(performance.now()-started)});});});
 const routes=['/','/jogos','/blox-fruits','/blox-fruits/frutas','/produtos','/produto/dragon'];
 const output=path.resolve(root,'../scratch/cosmic-performance',label);fs.mkdirSync(output,{recursive:true});
 const median=values=>values.filter(v=>v!==null).sort((a,b)=>a-b)[Math.floor(values.length/2)]??null;
@@ -63,6 +63,15 @@ if(process.argv.includes('--http-only'))for(const route of routes){const trials=
 const publicChecks=[];
 async function pageHtml(route){const r=await fetch(base+route);assert.equal(r.status,200,route);return r.text();}
 const productLinks=html=>[...new Set([...html.matchAll(/href="(\/produto\/[^"?#]+)/g)].map(m=>m[1]))];
+for (const [url,exact] of [['/produtos',true],['/produtos?q=dragon',false],['/produtos?ordem=nome',false]]) {
+  trace.length=0;
+  const links=productLinks(await pageHtml(url));
+  assert.ok(links.includes('/produto/dragon'));
+  const queries=trace.filter(request=>request.path==='/rest/v1/products');
+  assert.ok(queries.length>0);
+  assert.ok(queries.every(request=>request.exactCount===exact),url);
+}
+publicChecks.push('somente a paginação SQL pede contagem exata para produtos');
 const categoryPath='/blox-fruits/frutas';
 const firstPage=productLinks(await pageHtml(categoryPath)),secondPage=productLinks(await pageHtml(categoryPath+'?pagina=2')),lastPage=productLinks(await pageHtml(categoryPath+'?pagina=999'));
 assert.equal(firstPage.length,24);assert.equal(secondPage.length,24);assert.equal(lastPage.length,12);assert.equal(firstPage.filter(x=>secondPage.includes(x)).length,0);publicChecks.push('categoria mantém páginas 24/24/12 sem duplicação');
