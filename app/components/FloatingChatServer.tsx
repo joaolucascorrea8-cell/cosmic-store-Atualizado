@@ -8,7 +8,7 @@ export default async function FloatingChatServer() {
   const [{ data: unread }, isAdmin] = await Promise.all([
     supabase
       .from("notifications")
-      .select("id,title,body,link,created_at")
+      .select("id,title,link")
       .eq("user_id", user.id)
       .is("read_at", null)
       .order("created_at", { ascending: false })
@@ -18,6 +18,7 @@ export default async function FloatingChatServer() {
 
   return (
     <FloatingChat
+      key={user.id}
       initialNotifications={unread ?? []}
       userId={user.id}
       isAdmin={isAdmin}

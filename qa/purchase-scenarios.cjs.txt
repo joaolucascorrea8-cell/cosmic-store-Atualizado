@@ -290,6 +290,42 @@
    assert.equal(executions.size,1);
  });
  for(const width of [390,1440]){await p.setViewportSize({width,height:900});await p.goto(base+'/admin/pedidos/'+first,{waitUntil:'networkidle'});assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);fs.mkdirSync('/workspace/scratch/cosmic-final',{recursive:true});await p.screenshot({path:'/workspace/scratch/cosmic-final/financeiro-'+width+'.png',fullPage:true});}
+ await check('canal privado de notificações acompanha navegação interna e recebe aviso ao vivo',async()=>{
+   const chatContext=await context();
+   try {
+     let joins=0,leaves=0,notify;
+     await chatContext.routeWebSocket(/\/realtime\/v1\/websocket/,socket=>{
+       socket.onMessage(raw=>{
+         const [join,ref,topic,event,payload]=JSON.parse(String(raw));
+         const mine=topic.startsWith('realtime:floating-notifications-');
+         const changes=(payload.config?.postgres_changes??[]).map((filter,i)=>({...filter,id:i+1}));
+         if(mine && event==='phx_join'){
+           joins++;
+           const insert=changes.find(filter=>filter.event==='INSERT' && filter.table==='notifications');
+           assert.equal(insert?.filter,'user_id=eq.'+ids.admin);
+           notify=()=>socket.send(JSON.stringify([join,null,topic,'postgres_changes',{
+             ids:[insert.id],data:{schema:'public',table:'notifications',type:'INSERT',
+             columns:[],record:{id:randomUUID(),title:'Aviso local de teste',link:'/pedidos'},old_record:{},errors:null},
+           }]));
+         }
+         if(mine && event==='phx_leave') leaves++;
+         if(event==='phx_join' || event==='phx_leave' || event==='heartbeat'){
+           socket.send(JSON.stringify([join,ref,topic,'phx_reply',{status:'ok',response:{postgres_changes:changes}}]));
+         }
+       });
+     });
+     const chat=await chatContext.newPage();
+     await chat.goto(base+'/pedidos',{waitUntil:'networkidle'});
+     assert.equal(joins,1);
+     await chat.locator('a[href="/carrinho"]:visible').first().click();
+     await chat.waitForURL('**/carrinho');
+     await chat.getByRole('heading',{name:/carrinho/i}).first().waitFor();
+     notify();
+     await chat.waitForFunction(()=>document.title.includes('Aviso local de teste'),{},{timeout:5000});
+     assert.equal(joins,1);
+     assert.equal(leaves,0);
+   } finally { await chatContext.close(); }
+ });
  await ctx.close();const report={results,adapterErrors,browserErrors,externalRequests:[...new Set(externalRequests)],isolation:'Next compilado, HTTP Supabase local/PGlite, fornecedor local idempotente, SMTP desconfigurado intencionalmente; sem pagamentos ou notificações externas'};
  fs.writeFileSync(path.resolve(root,process.argv.find(x=>x.startsWith('--report='))?.slice(9)??'qa/results/final-purchase-http.json'),JSON.stringify(report,null,2)+'\n');console.log(JSON.stringify(report,null,2));
  if(results.some(r=>r.status==='FAIL')||adapterErrors.length||browserErrors.length)process.exitCode=1;

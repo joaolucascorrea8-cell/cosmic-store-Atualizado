@@ -6,6 +6,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -19,14 +20,14 @@ import {
 import { isViewedConversation } from "@/lib/notification-view";
 import { readStorage, writeStorage } from "@/lib/client-storage";
 
+import { startNotificationReconciliation } from "@/lib/notification-reconciliation";
+
 const SOUND_KEY = "cosmic-notification-sound";
 const hiddenRoutes = ["/checkout", "/chat"];
 type NotificationPayload = {
   id: string;
   title?: string;
-  body?: string;
   link?: string | null;
-  created_at?: string;
 };
 type NotificationCounts = {
   total: number;
@@ -80,6 +81,9 @@ export default function FloatingChat({
 }) {
   const pathname = usePathname();
   const panelId = useId();
+  const currentPath = useRef(pathname);
+  const reconciliation = useRef<ReturnType<typeof startNotificationReconciliation> | null>(null);
+  useLayoutEffect(() => { currentPath.current = pathname; }, [pathname]);
   const originalTitle = useRef("Cosmic Store");
   const seenNotificationIds = useRef(
     new Set(initialNotifications.map((item) => item.id)),
@@ -109,12 +113,12 @@ export default function FloatingChat({
     (notification: NotificationPayload) => {
       return isViewedConversation(
         notification,
-        pathname,
+        currentPath.current,
         document.visibilityState === "visible",
         document.hasFocus(),
       );
     },
-    [pathname],
+    [],
   );
 
   const markNotificationIdsRead = useCallback(
@@ -144,16 +148,17 @@ export default function FloatingChat({
   );
 
   const refreshUnread = useCallback(
-    async (announceNew = true) => {
+    async (announceNew: boolean, signal: AbortSignal) => {
       const supabase = createClient();
       const { data, error } = await supabase
         .from("notifications")
-        .select("id,title,body,link,created_at")
+        .select("id,title,link")
         .eq("user_id", userId)
         .is("read_at", null)
         .order("created_at", { ascending: false })
-        .limit(100);
-      if (error || !data) return;
+        .limit(100)
+        .abortSignal(signal);
+      if (signal.aborted || error || !data) return;
 
       const items = data as NotificationPayload[];
       const activeConversationItems = items.filter(isActivelyViewing);
@@ -169,7 +174,7 @@ export default function FloatingChat({
         }
       }
 
-      applyUnread(remaining, announceNew);
+      if (!signal.aborted) applyUnread(remaining, announceNew);
     },
     [applyUnread, isActivelyViewing, markNotificationIdsRead, userId],
   );
@@ -205,8 +210,12 @@ export default function FloatingChat({
   useEffect(() => {
     const supabase = createClient();
 
+    const controller = new AbortController();
+    const sync = startNotificationReconciliation(announce => refreshUnread(announce, controller.signal));
+
+    reconciliation.current = sync;
     const handleIncoming = async (notification: NotificationPayload) => {
-      if (!notification.id || seenNotificationIds.current.has(notification.id))
+      if (controller.signal.aborted || !notification.id || seenNotificationIds.current.has(notification.id))
         return;
       seenNotificationIds.current.add(notification.id);
 
@@ -215,8 +224,9 @@ export default function FloatingChat({
       // novo suporte, mudança de status etc.) continuam avisando normalmente.
       if (isActivelyViewing(notification)) {
         const marked = await markNotificationIdsRead([notification.id]);
+        if (controller.signal.aborted) return;
         if (marked) {
-          void refreshUnread(false);
+          void sync.request(false);
           return;
         }
       }
@@ -247,23 +257,24 @@ export default function FloatingChat({
           void handleIncoming(event.new as NotificationPayload);
         },
       )
-      .subscribe();
+      .on(
+        "postgres_changes",
+        { event: "UPDATE", schema: "public", table: "notifications", filter: `user_id=eq.${userId}` },
+        () => { void sync.request(); },
+      )
+      .subscribe(status => sync.setSubscribed(status === "SUBSCRIBED"));
 
-    // Fallback deliberado: se o Realtime estiver bloqueado/desativado, a aba aberta
-    // ainda busca as notificações e toca o aviso em poucos segundos.
-    const interval = window.setInterval(() => {
-      void refreshUnread(true);
-    }, 3500);
-    const sync = () => {
-      if (document.visibilityState === "visible") void refreshUnread(true);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void sync.request();
     };
-    window.addEventListener("focus", sync);
-    document.addEventListener("visibilitychange", sync);
-
+    window.addEventListener("focus", onVisible);
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
-      window.clearInterval(interval);
-      window.removeEventListener("focus", sync);
-      document.removeEventListener("visibilitychange", sync);
+      controller.abort();
+      sync.stop();
+      reconciliation.current = null;
+      window.removeEventListener("focus", onVisible);
+      document.removeEventListener("visibilitychange", onVisible);
       void supabase.removeChannel(channel);
     };
   }, [
@@ -274,12 +285,12 @@ export default function FloatingChat({
     userId,
   ]);
 
+  // Opening another conversation reconciles unread messages on the same account channel.
   useEffect(() => {
-    // Ao entrar em uma conversa que já tinha mensagens não lidas, limpa apenas
-    // aquelas mensagens se esta aba estiver realmente sendo visualizada.
-    if (document.visibilityState === "visible" && document.hasFocus())
-      queueMicrotask(() => void refreshUnread(false));
-  }, [pathname, refreshUnread]);
+    if (document.visibilityState === "visible" && document.hasFocus()) {
+      void reconciliation.current?.request(false);
+    }
+  }, [pathname, userId]);
 
   useEffect(() => {
     const restoreTitle = () => {

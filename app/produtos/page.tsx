@@ -83,7 +83,7 @@ export default async function ProductsPage({
   const categoryIds = params.jogo && !selectedGame ? [] : categories
     .filter(c => (!selectedGame || c.game_id === selectedGame.id) && (!selectedCategory || c.id === selectedCategory.id)).map(c => c.id);
   let productQuery = client.from("products")
-    .select("id,name,slug,description,price,image_url,stock,unlimited_stock,category_id,display_order", { count: "exact" })
+    .select("id,name,slug,description,price,image_url,stock,unlimited_stock,category_id,display_order", serverPaging ? { count: "exact" } : {})
     .eq("is_active", true).in("category_id", categoryIds);
   if (params.estoque === "1") productQuery = productQuery.or("unlimited_stock.eq.true,stock.gt.0");
   if (params.ordem === "menor" || params.ordem === "maior") productQuery = productQuery.order("price", { ascending: params.ordem === "menor" });

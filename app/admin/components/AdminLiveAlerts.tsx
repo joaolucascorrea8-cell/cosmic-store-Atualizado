@@ -107,11 +107,14 @@ export default function AdminLiveAlerts({ initial }: { initial: Counts }) {
         },
       )
       .subscribe();
-    const interval = window.setInterval(() => {
-      void refresh();
-    }, 30000);
+    const refreshVisible = () => {
+      if (document.visibilityState === "visible") void refresh();
+    };
+    const interval = window.setInterval(refreshVisible, 30000);
+    document.addEventListener("visibilitychange", refreshVisible);
     return () => {
       window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", refreshVisible);
       void client.removeChannel(channel);
     };
   }, [refresh]);
