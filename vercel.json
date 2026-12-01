@@ -3,7 +3,8 @@
     "deploymentEnabled": {
       "audit/cosmic-store-20261111": false,
       "perf/cosmic-store-20261112": false,
-      "fix/checkout-compras-consecutivas": false
+      "fix/checkout-compras-consecutivas": false,
+      "feature/retencao-anexos": false
     }
   },
   "crons": [

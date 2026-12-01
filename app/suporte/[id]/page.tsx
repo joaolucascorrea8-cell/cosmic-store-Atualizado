@@ -30,7 +30,7 @@ export default async function TicketPage({
     supabase
       .from("support_messages")
       .select(
-        "id,user_id,message,created_at,attachment_path,attachment_name,attachment_type,profiles(nickname)",
+        "id,user_id,message,created_at,attachment_path,attachment_name,attachment_type,attachment_deleted_at,profiles(nickname)",
       )
       .eq("ticket_id", id)
       .order("created_at"),

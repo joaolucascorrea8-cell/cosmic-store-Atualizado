@@ -89,7 +89,7 @@ export default async function ReviewsAdminPage({
           Importar avaliações do Discord <span>⌄</span>
         </summary>
         <p className="mt-4 text-sm leading-6 text-zinc-400">
-          Importa nome, texto, data e a primeira imagem. As avaliações recebem 5
+          Importa nome, texto e data. As avaliações recebem 5
           estrelas e mensagens já importadas são ignoradas pelo ID do Discord.
         </p>
         <div className="mt-4">

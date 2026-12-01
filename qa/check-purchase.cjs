@@ -9,7 +9,7 @@ source = source.replaceAll('3120', '3140').replaceAll('54328', '54326');
 // NextURL normaliza loopback para localhost em redirects; cookies precisam da mesma origem.
 source = source.replace("const base = 'http://127.0.0.1:3140';", "const base = 'http://localhost:3140';");
 source = source.replace("const testEnv = require('./isolated-env.cjs')(api,base);", "const testEnv = require('./isolated-env.cjs')(api,base,{BYROBUX_API_KEY:'local-test',BYROBUX_API_BASE_URL:api+'/provider',CRON_SECRET:'local-cron-test',NEXT_PUBLIC_GOOGLE_LOGIN_ENABLED:process.argv.includes('--oauth')?'true':'false'});\nlet providerStatus='PENDING',schemaReady=true,settingsUnavailable=false;const executions=new Map();");
-source = source.replace("['ops_import_products','set_product_preference','ops_record_issue']", "['ops_import_products','set_product_preference','ops_record_issue','ops_expire_orders','ops_report','ops_interest','store_financial_summary','store_checkout_capabilities','quote_store_checkout','create_store_order_with_coupon','create_robux_store_order','confirm_manual_store_payment','record_manual_store_refund','record_additional_store_payment','transition_store_order','claim_gamepass_execution','finish_gamepass_execution','claim_order_email','finish_order_email']");
+source = source.replace("['ops_import_products','set_product_preference','ops_record_issue']", "['ops_import_products','set_product_preference','ops_record_issue','ops_expire_orders','ops_report','ops_interest','store_financial_summary','store_checkout_capabilities','quote_store_checkout','create_store_order_with_coupon','create_robux_store_order','confirm_manual_store_payment','record_manual_store_refund','record_additional_store_payment','transition_store_order','claim_gamepass_execution','finish_gamepass_execution','claim_order_email','finish_order_email','finish_delivery_image_email','chat_cleanup_batch','finish_chat_cleanup']");
 source = source.replace("if(u.pathname==='/auth/v1/user') return send(user);", "if(u.pathname==='/auth/v1/user'){const sub=JSON.parse(Buffer.from((req.headers.authorization??'').split('.')[1]??'e30','base64url')).sub;return send(sub===ids.user?{...user,id:ids.user,email:'outro@example.invalid'}:user);}if(u.pathname.startsWith('/auth/v1/admin/users/'))return send(user);");
 source = source.replace("const body=raw?JSON.parse(raw):null;", "const body=raw&&(req.headers['content-type']??'').includes('application/json')?JSON.parse(raw):null;");
 source = source.replace("  try {\n    const result = await db.transaction", `
@@ -29,6 +29,10 @@ source = source.replace("  try {\n    const result = await db.transaction", `
     if(u.pathname.endsWith('/quick-buy/execute')){assert.equal(req.headers['idempotency-key'],body.requestId);if(!executions.has(body.requestId))executions.set(body.requestId,'batch-'+body.requestId);return send({batchId:executions.get(body.requestId)});}
     if(u.pathname.endsWith('/orders'))return send({orders:[...executions.values()].map(batchId=>({id:batchId,batchId,status:providerStatus})),pagination:{page:1,totalPages:1}});
     throw new Error('Fornecedor local: rota inesperada');
+  }
+  if(req.method==='DELETE' && u.pathname==='/storage/v1/object/chat-attachments'){
+    const deleted=await db.query("delete from storage.objects where bucket_id='chat-attachments' and name=any($1::text[]) returning name",[body.prefixes]);
+    return send(deleted.rows);
   }
   if(u.pathname==='/storage/v1/object/list/payment-proofs')return send((await db.query("select id,name from storage.objects where bucket_id='payment-proofs'")).rows.filter(x=>x.name.startsWith(body.prefix+'/')).map(x=>({...x,name:x.name.split('/').at(-1)})));
   if(u.pathname==='/storage/v1/object/sign/local-test.png'){res.setHeader('Content-Type','image/png');return res.end(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aVv0AAAAASUVORK5CYII=','base64'));}

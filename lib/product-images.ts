@@ -26,19 +26,3 @@ export function isAllowedProductImageUrl(value: string) {
 
   return value.startsWith(prefix) && !value.slice(prefix.length).includes("/");
 }
-
-export function getManagedProductImagePath(value: string | null) {
-  if (!value) return null;
-
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.replace(/\/$/, "");
-
-  if (!supabaseUrl) return null;
-
-  const prefix = `${supabaseUrl}/storage/v1/object/public/${BUCKET_NAME}/`;
-
-  if (!value.startsWith(prefix)) return null;
-
-  const path = value.slice(prefix.length);
-
-  return path && !path.includes("/") ? path : null;
-}

@@ -1,22 +1,12 @@
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/require-admin";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { uploadReviewImage } from "@/lib/review-attachments";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
 
 const DISCORD_API = "https://discord.com/api/v10";
 const PAGE_SIZE = 50;
-
-type DiscordAttachment = {
-  id: string;
-  filename: string;
-  size: number;
-  url: string;
-  proxy_url?: string;
-  content_type?: string | null;
-};
 
 type DiscordMessage = {
   id: string;
@@ -30,7 +20,6 @@ type DiscordMessage = {
     bot?: boolean;
   };
   member?: { nick?: string | null };
-  attachments?: DiscordAttachment[];
 };
 
 function envConfig() {
@@ -89,15 +78,6 @@ function avatarUrl(message: DiscordMessage) {
   return `https://cdn.discordapp.com/avatars/${message.author.id}/${message.author.avatar}.png?size=128`;
 }
 
-function firstImage(message: DiscordMessage) {
-  return (
-    (message.attachments ?? []).find((attachment) => {
-      if (attachment.content_type?.startsWith("image/")) return true;
-      return /\.(png|jpe?g|webp)$/i.test(attachment.filename);
-    }) ?? null
-  );
-}
-
 async function fetchDiscordPage(
   token: string,
   channelId: string,
@@ -133,8 +113,6 @@ export async function POST(request: Request) {
         ok: true,
         scanned: messages.length,
         eligible: eligible.length,
-        withImage: eligible.filter((message) => Boolean(firstImage(message)))
-          .length,
         nextBefore,
         hasMore,
       });
@@ -154,7 +132,6 @@ export async function POST(request: Request) {
 
     let imported = 0;
     let skipped = 0;
-    let images = 0;
     const errors: string[] = [];
 
     for (const message of eligible) {
@@ -163,28 +140,6 @@ export async function POST(request: Request) {
         continue;
       }
       const reviewId = crypto.randomUUID();
-      let attachmentPath: string | null = null;
-      let attachmentName: string | null = null;
-      const image = firstImage(message);
-
-      if (image && image.size <= 10 * 1024 * 1024) {
-        try {
-          const response = await fetch(image.url, { cache: "no-store" });
-          if (response.ok) {
-            const raw = new Uint8Array(await response.arrayBuffer());
-            attachmentPath = `discord/${message.id}/${crypto.randomUUID()}.webp`;
-            await uploadReviewImage(attachmentPath, raw);
-            attachmentName = image.filename.slice(0, 180);
-            images += 1;
-          }
-        } catch (error) {
-          errors.push(
-            `${message.id}: imagem não importada (${error instanceof Error ? error.message : "erro"})`,
-          );
-          attachmentPath = null;
-        }
-      }
-
       const createdAt = new Date(message.timestamp).toISOString();
       const { error } = await admin.from("feedbacks").insert({
         id: reviewId,
@@ -199,19 +154,12 @@ export async function POST(request: Request) {
         discord_message_id: message.id,
         discord_author_id: message.author.id,
         discord_created_at: createdAt,
-        attachment_path: attachmentPath,
-        attachment_name: attachmentName,
-        attachment_type: attachmentPath ? "image/webp" : null,
         created_at: createdAt,
         updated_at: createdAt,
       });
       if (error) {
         skipped += 1;
         errors.push(`${message.id}: ${error.message}`);
-        if (attachmentPath)
-          await admin.storage
-            .from("review-attachments")
-            .remove([attachmentPath]);
       } else imported += 1;
     }
 
@@ -221,7 +169,6 @@ export async function POST(request: Request) {
       eligible: eligible.length,
       imported,
       skipped,
-      images,
       errors: errors.slice(0, 8),
       nextBefore,
       hasMore,
