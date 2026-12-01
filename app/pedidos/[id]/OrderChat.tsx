@@ -13,6 +13,7 @@ type Message = {
   created_at: string;
   attachment_name?: string | null;
   attachment_type?: string | null;
+  attachment_deleted_at?: string | null;
   attachment_url?: string | null;
   profiles?: { nickname: string; avatar_url?: string | null } | null;
 };
@@ -78,6 +79,7 @@ export default function OrderChat({
             (item, index) =>
               item.id === next[index]?.id &&
               item.message === next[index]?.message &&
+              item.attachment_deleted_at === next[index]?.attachment_deleted_at &&
               item.attachment_url === next[index]?.attachment_url,
           )
         )
@@ -236,11 +238,12 @@ export default function OrderChat({
                   {item.profiles?.nickname ??
                     (item.user_id === userId ? "Você" : "Equipe")}
                 </p>
-                {item.message && (
+                {item.message && !(item.attachment_deleted_at && item.message === "Anexo expirado.") && (
                   <p className="whitespace-pre-wrap break-words text-sm">
                     {item.message}
                   </p>
                 )}
+                {item.attachment_deleted_at && <p className="mt-1 text-xs opacity-70">Anexo expirado.</p>}
                 {item.attachment_url && (
                   <a
                     href={item.attachment_url}

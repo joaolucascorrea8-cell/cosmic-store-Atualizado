@@ -157,6 +157,22 @@ async function check(scenario, fn) { await fn(); results.push({ scenario, status
           assert.equal(sql(`select has_function_privilege('${role}','public.${fn}','execute')`), role === 'service_role' ? 't' : 'f');
       }
     });
+    await check('limpeza concorrente reserva o anexo uma única vez e preserva o suporte aberto', async () => {
+      const ticket=randomUUID(), msg=randomUUID(), path='support/'+ticket+'/'+randomUUID()+'.webp';
+      sql(`insert into support_tickets(id,user_id,subject,closed_at) values('${ticket}','${ids.user}','Fixture de suporte',now()-interval '61 days');
+        insert into support_messages(id,ticket_id,user_id,message,attachment_path) values('${msg}','${ticket}','${ids.user}','','${path}')`);
+      assert.deepEqual(JSON.parse(sql("select chat_cleanup_batch(3,60,true)")),[]);
+      sql(`update support_tickets set status='closed',closed_at=now()-interval '61 days' where id='${ticket}'`);
+      const runs=await Promise.all([concurrent("select chat_cleanup_batch(3,60,false)"),concurrent("select chat_cleanup_batch(3,60,false)")]);
+      assert.ok(runs.every(r=>r.code===0));
+      const jobs=runs.flatMap(r=>JSON.parse(r.stdout));
+      assert.equal(jobs.length,1);assert.equal(jobs[0].path,path);
+      assert.equal(sql(`select finish_chat_cleanup(array['${jobs[0].token}'::uuid])`),'1');
+      assert.equal(sql(`select message from support_messages where id='${msg}'`),'Anexo expirado.');
+      for(const role of ['anon','authenticated']) for(const fn of ['chat_cleanup_batch(integer,integer,boolean)','finish_chat_cleanup(uuid[])','finish_delivery_image_email(uuid,uuid,uuid,text)']){
+        assert.equal(sql(`select has_function_privilege('${role}','public.${fn}','execute')`),'f');
+      }
+    });
     await check('dump e restauração isolada preservam pedidos, conciliação, créditos, devoluções e fila', async () => {
       reset(); const id = JSON.parse(sql(create())).order.id; sql(confirm(id, 'BANK-DUMP-TEST'));
       sql(`select public.record_additional_store_payment('${id}','${ids.admin}','${randomUUID()}',5,'CREDIT-DUMP-TEST','Recebimento fictício',true);

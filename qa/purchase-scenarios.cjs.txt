@@ -326,6 +326,37 @@
      assert.equal(leaves,0);
    } finally { await chatContext.close(); }
  });
+ await check('simulação, expiração no chat e avaliações sem upload preservam catálogo e Pix',async()=>{
+   const id=(await row("select id from orders where user_id=$1 and status='delivered' and order_type='store' limit 1",[ids.admin])).id;
+   const mid=randomUUID(),path='orders/'+id+'/'+randomUUID()+'.png';
+   await db.query("insert into order_messages(id,order_id,user_id,message,attachment_path) values($1,$2,$3,'Legenda de entrega preservada',$4)",[mid,id,ids.admin,path]);
+   await db.query("update orders set delivered_at=now()-interval '6 hours',delivery_email_sent_at=now()-interval '5 hours' where id=$1",[id]);
+   await db.query("update order_email_jobs set status='sent' where order_id=$1 and kind='delivery'",[id]);
+   await db.query("insert into delivery_attachment_receipts values($1,$2,$3,now()-interval '5 hours')",[mid,id,path]);
+   for(const bucket of ['chat-attachments','product-images','payment-proofs'])
+     await db.query("insert into storage.objects(bucket_id,name) values($1,$2)",[bucket,path]);
+   const endpoint=base+'/api/maintenance/chat-attachments',headers={Authorization:'Bearer local-cron-test'};
+   assert.equal((await fetch(endpoint+'?dryRun=1')).status,401);
+   assert.equal((await fetch(endpoint+'?dryRun=yes',{headers})).status,400);
+   const plan=await (await fetch(endpoint+'?dryRun=1',{headers})).json();
+   assert.ok(plan.preview && plan.candidates.some(c=>c.path===path && c.object_present));
+   assert.equal((await row("select count(*)::int n from chat_cleanup_claims where path=$1",[path])).n,0);
+   const result=await (await fetch(endpoint,{headers})).json();
+   assert.equal(result.cleanup?.totalDeleted,1,JSON.stringify(result));
+   assert.equal((await row("select count(*)::int n from storage.objects where name=$1",[path])).n,2);
+   await p.goto(base+'/pedidos/'+id);
+   await p.getByRole('log').getByText('Anexo expirado.',{exact:true}).waitFor();
+   await p.getByRole('log').getByText('Legenda de entrega preservada',{exact:true}).waitFor();
+   const reviewForm=p.locator('form').filter({has:p.getByRole('heading',{name:'Como foi sua experiência?'})});
+   assert.equal(await reviewForm.locator('input[type=file]').count(),0);
+   const review=new FormData();review.set('order_id',id);review.set('rating','4');review.set('comment','Avaliação preservada');
+   review.set('attachment',new Blob(['fake'],{type:'image/png'}),'review.png');
+   assert.equal((await fetch(base+'/api/feedbacks',{method:'POST',headers:{Cookie:cookie},body:review})).status,400);
+   review.delete('attachment');
+   assert.equal((await fetch(base+'/api/feedbacks',{method:'POST',headers:{Cookie:cookie},body:review})).status,200);
+   const saved=await row("select rating,comment,attachment_path from feedbacks where order_id=$1",[id]);
+   assert.equal(saved.rating,4);assert.equal(saved.comment,'Avaliação preservada');assert.equal(saved.attachment_path,null);
+ });
  await ctx.close();const report={results,adapterErrors,browserErrors,externalRequests:[...new Set(externalRequests)],isolation:'Next compilado, HTTP Supabase local/PGlite, fornecedor local idempotente, SMTP desconfigurado intencionalmente; sem pagamentos ou notificações externas'};
  fs.writeFileSync(path.resolve(root,process.argv.find(x=>x.startsWith('--report='))?.slice(9)??'qa/results/final-purchase-http.json'),JSON.stringify(report,null,2)+'\n');console.log(JSON.stringify(report,null,2));
  if(results.some(r=>r.status==='FAIL')||adapterErrors.length||browserErrors.length)process.exitCode=1;

@@ -1,12 +1,6 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import {
-  removeReviewImage,
-  uploadReviewImage,
-  validateReviewImage,
-} from "@/lib/review-attachments";
-
 export const runtime = "nodejs";
 
 export async function POST(request: Request) {
@@ -25,8 +19,8 @@ export async function POST(request: Request) {
     const orderId = String(form.get("order_id") ?? "");
     const rating = Number(form.get("rating") ?? 0);
     const comment = String(form.get("comment") ?? "").trim();
-    const fileValue = form.get("attachment");
-    const file = fileValue instanceof File ? fileValue : null;
+    if (form.has("attachment") || Array.from(form.values()).some(value => typeof value !== "string"))
+      return NextResponse.json({ error: "Avaliações aceitam apenas nota e comentário." }, { status: 400 });
 
     if (!orderId)
       return NextResponse.json({ error: "Pedido inválido." }, { status: 400 });
@@ -54,25 +48,8 @@ export async function POST(request: Request) {
       );
     }
 
-    const checked = validateReviewImage(file);
-    if (!checked.ok)
-      return NextResponse.json({ error: checked.error }, { status: 400 });
-
-    const { data: existing } = await admin
-      .from("feedbacks")
-      .select("id,attachment_path")
-      .eq("order_id", orderId)
-      .maybeSingle();
-    let nextAttachmentPath = existing?.attachment_path ?? null;
-    let uploadedPath: string | null = null;
-
-    if (checked.file) {
-      const bytes = new Uint8Array(await checked.file.arrayBuffer());
-      uploadedPath = `site/${user.id}/${orderId}/${crypto.randomUUID()}.webp`;
-      await uploadReviewImage(uploadedPath, bytes);
-      nextAttachmentPath = uploadedPath;
-    }
-
+    const { data: existing, error: lookupError } = await admin.from("feedbacks").select("id").eq("order_id", orderId).maybeSingle();
+    if (lookupError) throw new Error("Não foi possível consultar a avaliação.");
     const payload = {
       order_id: orderId,
       user_id: user.id,
@@ -80,27 +57,13 @@ export async function POST(request: Request) {
       comment,
       author_nickname: "temporario",
       source: "site",
-      attachment_path: nextAttachmentPath,
-      attachment_name:
-        checked.file?.name?.slice(0, 180) ||
-        (nextAttachmentPath ? "imagem-da-entrega.webp" : null),
-      attachment_type: nextAttachmentPath ? "image/webp" : null,
     };
 
     const { error } = await admin
       .from("feedbacks")
       .upsert(payload, { onConflict: "order_id" });
     if (error) {
-      if (uploadedPath) await removeReviewImage(uploadedPath);
       return NextResponse.json({ error: error.message }, { status: 400 });
-    }
-
-    if (
-      uploadedPath &&
-      existing?.attachment_path &&
-      existing.attachment_path !== uploadedPath
-    ) {
-      await removeReviewImage(existing.attachment_path);
     }
 
     return NextResponse.json({

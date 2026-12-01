@@ -107,7 +107,7 @@ export default async function OrderPage({
     ? await supabase
         .from("order_messages")
         .select(
-          "id,user_id,message,created_at,attachment_path,attachment_name,attachment_type,profiles(nickname,avatar_url)",
+          "id,user_id,message,created_at,attachment_path,attachment_name,attachment_type,attachment_deleted_at,profiles(nickname,avatar_url)",
         )
         .eq("order_id", id)
         .order("created_at")

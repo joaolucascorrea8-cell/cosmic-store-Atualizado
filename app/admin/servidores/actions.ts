@@ -5,7 +5,6 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { UUID_PATTERN } from "@/lib/catalog";
 import { serverJoinUrl } from "@/lib/game-servers";
 import { isAllowedProductImageUrl } from "@/lib/product-images";
-import { removeUnusedProductImage } from "@/lib/product-image-cleanup";
 export type ServerAdminState = { error: string | null; success?: string };
 function invalidate() {
   revalidatePath("/servidores");
@@ -63,7 +62,6 @@ export async function saveGameServer(
     return { error: "A posição deve ser um número inteiro de 0 a 1.000.000." };
   const client = createAdminClient();
   let displayOrder = orderText ? Number(orderText) : 0;
-  let oldImage: string | null = null;
   if (!id && !orderText) {
     const { data, error } = await client
       .from("game_servers")
@@ -77,7 +75,7 @@ export async function saveGameServer(
   if (id) {
     const { data, error } = await client
       .from("game_servers")
-      .select("image_url,updated_at")
+      .select("updated_at")
       .eq("id", id)
       .maybeSingle();
     if (error) return failure(error);
@@ -89,7 +87,6 @@ export async function saveGameServer(
         error:
           "Esse servidor mudou em outra tela. Atualize a lista antes de salvar.",
       };
-    oldImage = data.image_url;
   }
   const fields = {
     game_name: gameName,
@@ -115,8 +112,6 @@ export async function saveGameServer(
       error:
         "Esse servidor mudou em outra tela. Atualize a lista antes de salvar.",
     };
-  if (oldImage && oldImage !== fields.image_url)
-    await removeUnusedProductImage(oldImage);
   invalidate();
   return {
     error: null,
@@ -138,7 +133,7 @@ export async function deleteGameServer(
     .eq("id", id)
     .eq("is_active", false)
     .eq("updated_at", expected)
-    .select("image_url")
+    .select("id")
     .maybeSingle();
   if (error) return failure(error);
   if (!data)
@@ -146,7 +141,6 @@ export async function deleteGameServer(
       error:
         "Oculte o servidor antes de excluir. Se ele mudou em outra tela, atualize a lista.",
     };
-  await removeUnusedProductImage(data.image_url);
   invalidate();
   return { error: null, success: "Servidor excluído." };
 }

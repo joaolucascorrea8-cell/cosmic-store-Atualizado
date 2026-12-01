@@ -5,18 +5,14 @@ import { useState } from "react";
 type Progress = {
   scanned: number;
   eligible: number;
-  withImage: number;
   imported: number;
   skipped: number;
-  images: number;
 };
 const empty: Progress = {
   scanned: 0,
   eligible: 0,
-  withImage: 0,
   imported: 0,
   skipped: 0,
-  images: 0,
 };
 
 async function callBatch(mode: "scan" | "import", before: string | null) {
@@ -31,10 +27,8 @@ async function callBatch(mode: "scan" | "import", before: string | null) {
   return data as {
     scanned: number;
     eligible: number;
-    withImage?: number;
     imported?: number;
     skipped?: number;
-    images?: number;
     errors?: string[];
     nextBefore: string | null;
     hasMore: boolean;
@@ -67,10 +61,8 @@ export default function DiscordReviewImporter({
         totals = {
           scanned: totals.scanned + result.scanned,
           eligible: totals.eligible + result.eligible,
-          withImage: totals.withImage + (result.withImage ?? 0),
           imported: totals.imported + (result.imported ?? 0),
           skipped: totals.skipped + (result.skipped ?? 0),
-          images: totals.images + (result.images ?? 0),
         };
         setProgress({ ...totals });
         if (result.errors?.length)
@@ -134,7 +126,7 @@ export default function DiscordReviewImporter({
         </button>
       </div>
       {(busy || progress.scanned > 0) && (
-        <div className="grid gap-2 text-xs sm:grid-cols-3">
+        <div className="grid gap-2 text-xs sm:grid-cols-2">
           <div className="rounded-lg bg-white/[.04] p-3">
             <span className="text-zinc-500">Mensagens lidas</span>
             <strong className="mt-1 block text-base">{progress.scanned}</strong>
@@ -145,12 +137,7 @@ export default function DiscordReviewImporter({
               {progress.eligible}
             </strong>
           </div>
-          <div className="rounded-lg bg-white/[.04] p-3">
-            <span className="text-zinc-500">Imagens salvas</span>
-            <strong className="mt-1 block text-base">
-              {progress.images || progress.withImage}
-            </strong>
-          </div>
+
         </div>
       )}
       {message && (

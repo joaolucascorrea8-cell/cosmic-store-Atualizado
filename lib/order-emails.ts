@@ -158,7 +158,7 @@ async function getCustomerEmail(userId: string) {
 
 export async function getLatestAdminDeliveryAttachment(
   orderId: string,
-): Promise<NotificationAttachment | null> {
+): Promise<(NotificationAttachment & { messageId: string; path: string }) | null> {
   const admin = createAdminClient();
   const { data: adminRows, error: adminError } = await admin
     .from("admins")
@@ -173,7 +173,7 @@ export async function getLatestAdminDeliveryAttachment(
 
   const { data: message, error: messageError } = await admin
     .from("order_messages")
-    .select("attachment_path,attachment_name,attachment_type")
+    .select("id,attachment_path,attachment_name,attachment_type")
     .eq("order_id", orderId)
     .in("user_id", adminIds)
     .not("attachment_path", "is", null)
@@ -195,6 +195,8 @@ export async function getLatestAdminDeliveryAttachment(
     );
 
   return {
+    messageId: message.id,
+    path: message.attachment_path,
     filename: message.attachment_name || "comprovante-entrega.jpg",
     contentType: message.attachment_type || file.type || "image/jpeg",
     bytes: new Uint8Array(await file.arrayBuffer()),
@@ -268,7 +270,7 @@ export async function sendOrderStatusEmail(
   }
   let subject = `Atualização do pedido ${order.order_code}`;
   try {
-    let attachment: NotificationAttachment | undefined;
+    let attachment: Awaited<ReturnType<typeof getLatestAdminDeliveryAttachment>> = null;
     subject =
       kind === "payment"
         ? `✅ Pagamento confirmado — ${order.order_code}`
@@ -329,7 +331,7 @@ export async function sendOrderStatusEmail(
         buttonLabel: "Acessar minha conta entregue",
       });
     } else {
-      attachment = (await getLatestAdminDeliveryAttachment(orderId)) ?? undefined;
+      attachment = await getLatestAdminDeliveryAttachment(orderId);
       if (!attachment)
         throw new Error(
           "Nenhuma imagem de entrega enviada pela equipe foi encontrada neste pedido.",
@@ -347,8 +349,15 @@ export async function sendOrderStatusEmail(
     }
 
     attemptedSend = true;
-    await sendEmail(to, subject, html, attachment);
-    await finish("sent");
+    await sendEmail(to, subject, html, attachment ?? undefined);
+    if (attachment) {
+      const { error } = await admin.rpc("finish_delivery_image_email", {
+        p_order_id: orderId, p_token: lease, p_message_id: attachment.messageId, p_path: attachment.path,
+      });
+      if (error) throw new Error("Confira o histórico do provedor antes de repetir o envio.");
+    } else {
+      await finish("sent");
+    }
     await recordEmailDelivery({ order, title: subject, status: "sent" });
     return { sent: true, alreadySent: false as const };
   } catch (error) {

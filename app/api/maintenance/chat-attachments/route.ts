@@ -26,6 +26,16 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "Não autorizado." }, { status: 401 });
   }
 
+  if (request.nextUrl.searchParams.has("dryRun")) {
+    if (request.nextUrl.searchParams.get("dryRun") !== "1")
+      return NextResponse.json({ error: "Use dryRun=1 para simular." }, { status: 400 });
+    try {
+      return NextResponse.json(await cleanupExpiredChatAttachments(true), { headers: { "Cache-Control": "private, no-store" } });
+    } catch {
+      return NextResponse.json({ error: "Falha na simulação." }, { status: 503 });
+    }
+  }
+
   let closedOrders = 0,
     cleanup = null;
   let failed = false;

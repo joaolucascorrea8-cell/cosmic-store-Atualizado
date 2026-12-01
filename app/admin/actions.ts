@@ -5,16 +5,12 @@ import { readDeliveryHours } from "@/lib/store-service";
 import { automaticProductSlug, persistWithUniqueSlug } from "@/lib/product-slug";
 import { readProductForm } from "@/lib/product-form";
 import { parsePrice, UUID_PATTERN } from "@/lib/catalog";
-import { removeUnusedProductImage } from "@/lib/product-image-cleanup";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireAdmin } from "@/lib/require-admin";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { safeInternalPath } from "@/lib/safe-redirect";
-import {
-  getManagedProductImagePath,
-  isAllowedProductImageUrl,
-} from "@/lib/product-images";
+import { isAllowedProductImageUrl } from "@/lib/product-images";
 
 export type UpdateProductState = {
   error: string | null;
@@ -163,28 +159,10 @@ async function replaceCatalogImage(
 ) {
   const actor = await requireAdmin();
   const supabase = createAdminClient(actor.id);
-  const { data: current, error: lookupError } = await supabase
-    .from(table)
-    .select("id,image_url")
-    .eq("id", id)
-    .maybeSingle();
-
-  if (lookupError || !current) {
-    throw new Error("Não foi possível localizar o item do catálogo.");
-  }
-
-  const { error: updateError } = await supabase
-    .from(table)
-    .update({ image_url: imageUrl || null })
-    .eq("id", id);
-
-  if (updateError) {
-    throw new Error("Não foi possível atualizar a imagem.");
-  }
-
-  if (current.image_url !== (imageUrl || null)) {
-    await removeUnusedProductImage(current.image_url);
-  }
+  const { data, error } = await supabase.from(table)
+    .update({ image_url: imageUrl || null }).eq("id", id).select("id").maybeSingle();
+  if (error) throw new Error("Não foi possível atualizar a imagem.");
+  if (!data) throw new Error("Não foi possível localizar o item do catálogo.");
 }
 
 export async function updateGameImage(formData: FormData) {
@@ -427,7 +405,7 @@ export async function deleteProduct(formData: FormData) {
 
   const { data: product, error: productError } = await admin
     .from("products")
-    .select("id, name, is_active, image_url")
+    .select("id, name, is_active")
     .eq("id", productId)
     .maybeSingle();
 
@@ -470,8 +448,6 @@ export async function deleteProduct(formData: FormData) {
       "O produto não foi excluído. Atualize a página e tente novamente.",
     );
   }
-
-  await removeUnusedProductImage(product.image_url);
 
   revalidatePath("/admin/produtos");
   revalidatePath("/");
@@ -596,15 +572,8 @@ export async function deleteEmptyGame(formData: FormData) {
     throw new Error(
       "Exclua ou transfira as categorias antes de remover o jogo.",
     );
-  const { data, error } = await admin
-    .from("games")
-    .delete()
-    .eq("id", id)
-    .select("image_url")
-    .maybeSingle();
+  const { error } = await admin.from("games").delete().eq("id", id);
   if (error) throw new Error("Não foi possível remover o jogo.");
-  const path = getManagedProductImagePath(data?.image_url ?? null);
-  if (path) await removeUnusedProductImage(data?.image_url);
   revalidatePath("/");
   revalidatePath("/jogos");
   revalidatePath("/admin/catalogo");
@@ -626,15 +595,8 @@ export async function deleteEmptyCategory(formData: FormData) {
     throw new Error(
       "Esta categoria ainda tem produtos. Remova os produtos primeiro.",
     );
-  const { data, error } = await admin
-    .from("categories")
-    .delete()
-    .eq("id", id)
-    .select("image_url")
-    .maybeSingle();
+  const { error } = await admin.from("categories").delete().eq("id", id);
   if (error) throw new Error("Não foi possível remover a categoria.");
-  const path = getManagedProductImagePath(data?.image_url ?? null);
-  if (path) await removeUnusedProductImage(data?.image_url);
   revalidatePath("/");
   revalidatePath("/jogos");
   revalidatePath("/admin/catalogo");
@@ -677,16 +639,14 @@ export async function saveProduct(
       error: "A categoria não está disponível. Atualize a página.",
       success: null,
     };
-  let old: { image_url: string | null; slug: string } | null = null;
   if (id) {
     const { data, error } = await admin
       .from("products")
-      .select("image_url,slug")
+      .select("id")
       .eq("id", id)
       .maybeSingle();
     if (error || !data)
       return { error: "Produto não encontrado.", success: null };
-    old = data;
   }
   const expectedRevision = Number(form.get("ops_version"));
   if (
@@ -756,8 +716,6 @@ export async function saveProduct(
     savedRate = result.data.pricing_rate;
     values.slug = slug;
   }
-  if (old?.image_url !== values.image_url)
-    await removeUnusedProductImage(old?.image_url);
   revalidatePath("/", "layout");
   const saveAction = String(form.get("save_action") ?? "stay");
   if (saveAction === "back")

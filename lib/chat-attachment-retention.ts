@@ -1,190 +1,64 @@
 import "server-only";
-
 import { createAdminClient } from "@/lib/supabase/admin";
 import { CHAT_ATTACHMENT_BUCKET } from "@/lib/chat-attachments";
+import { UUID_PATTERN } from "@/lib/catalog";
 
-const DEFAULT_RETENTION_DAYS = 60;
-const MAX_RETENTION_DAYS = 3650;
-const CONVERSATION_BATCH = 500;
-const MESSAGE_BATCH = 500;
-const STORAGE_DELETE_BATCH = 100;
-
-type AttachmentRow = {
-  id: string;
-  message: string | null;
-  attachment_path: string | null;
+type Candidate = {
+  scope: "orders" | "support";
+  conversation_id: string;
+  message_id: string;
+  path: string;
+  object_present: boolean;
+  token?: string;
 };
 
-function getRetentionDays() {
-  const raw = Number.parseInt(
-    process.env.CHAT_ATTACHMENT_RETENTION_DAYS ?? "",
-    10,
-  );
-  if (!Number.isFinite(raw) || raw < 1) return DEFAULT_RETENTION_DAYS;
-  return Math.min(raw, MAX_RETENTION_DAYS);
-}
+const eligiblePath = /^(orders|support)\/([^/]+)\/([^.]+)\.(jpg|png|webp)$/;
 
-function chunk<T>(items: T[], size: number) {
-  const chunks: T[][] = [];
-  for (let index = 0; index < items.length; index += size) {
-    chunks.push(items.slice(index, index + size));
-  }
-  return chunks;
-}
-
-async function deleteStoragePaths(paths: string[]) {
-  if (!paths.length) return;
+export async function cleanupExpiredChatAttachments(preview = false) {
   const admin = createAdminClient();
-
-  for (const group of chunk(paths, STORAGE_DELETE_BATCH)) {
-    const { error } = await admin.storage
-      .from(CHAT_ATTACHMENT_BUCKET)
-      .remove(group);
-    if (error)
-      throw new Error(
-        `Falha ao remover anexos antigos do Storage: ${error.message}`,
-      );
+  const hours = Number(process.env.DELIVERY_ATTACHMENT_RETENTION_HOURS?.trim() || "3");
+  if (![3, 24].includes(hours)) throw new Error("Configure a retenção de entrega para 3 ou 24 horas.");
+  const days = Number.parseInt(process.env.CHAT_ATTACHMENT_RETENTION_DAYS ?? "", 10);
+  const supportDays = Number.isFinite(days) && days >= 1 ? Math.min(days, 3650) : 60;
+  const { data, error } = await admin.rpc("chat_cleanup_batch", {
+    p_hours: hours,
+    p_support_days: supportDays,
+    p_preview: preview,
+  });
+  if (error || !Array.isArray(data)) throw new Error("Não foi possível consultar o lote de anexos.");
+  const batch = data as Candidate[];
+  for (const row of batch) {
+    const match = eligiblePath.exec(row.path);
+    if (
+      !match ||
+      match[1] !== row.scope ||
+      match[2] !== row.conversation_id ||
+      !UUID_PATTERN.test(row.conversation_id) ||
+      !UUID_PATTERN.test(row.message_id) ||
+      !UUID_PATTERN.test(match[3]) ||
+      typeof row.object_present !== "boolean" ||
+      (!preview && !UUID_PATTERN.test(row.token ?? ""))
+    ) {
+      throw new Error("Referência de anexo inválida.");
+    }
   }
-}
-
-async function cleanupOrderAttachments(cutoffIso: string, deletedAt: string) {
-  const admin = createAdminClient();
-  const { data: conversations, error: orderError } = await admin
-    .from("orders")
-    .select("id")
-    .not("chat_closed_at", "is", null)
-    .lt("chat_closed_at", cutoffIso)
-    .limit(CONVERSATION_BATCH);
-
-  if (orderError)
-    throw new Error(
-      `Falha ao consultar pedidos antigos: ${orderError.message}`,
-    );
-  const orderIds = (conversations ?? []).map((item) => item.id);
-  if (!orderIds.length) return 0;
-
-  const { data: rows, error: messageError } = await admin
-    .from("order_messages")
-    .select("id,message,attachment_path")
-    .in("order_id", orderIds)
-    .not("attachment_path", "is", null)
-    .limit(MESSAGE_BATCH);
-
-  if (messageError)
-    throw new Error(
-      `Falha ao consultar anexos de pedidos: ${messageError.message}`,
-    );
-  const messages = (rows ?? []) as AttachmentRow[];
-  if (!messages.length) return 0;
-
-  await deleteStoragePaths(
-    messages.flatMap((item) =>
-      item.attachment_path ? [item.attachment_path] : [],
-    ),
-  );
-
-  for (const item of messages) {
-    const cleanMessage = item.message?.trim();
-    const { error } = await admin
-      .from("order_messages")
-      .update({
-        message:
-          cleanMessage ||
-          "📷 Imagem removida automaticamente após o período de retenção.",
-        attachment_path: null,
-        attachment_name: null,
-        attachment_type: null,
-        attachment_deleted_at: deletedAt,
-      })
-      .eq("id", item.id)
-      .eq("attachment_path", item.attachment_path);
-
-    if (error)
-      throw new Error(
-        `Falha ao atualizar mensagem de pedido: ${error.message}`,
-      );
+  if (preview) {
+    const candidates = batch.map(({ scope, message_id, path, object_present }) => ({
+      scope,
+      message_id,
+      path,
+      object_present,
+    }));
+    return { preview, hours, supportDays, candidates };
   }
-
-  return messages.length;
-}
-
-async function cleanupSupportAttachments(cutoffIso: string, deletedAt: string) {
-  const admin = createAdminClient();
-  const { data: conversations, error: ticketError } = await admin
-    .from("support_tickets")
-    .select("id")
-    .not("closed_at", "is", null)
-    .lt("closed_at", cutoffIso)
-    .limit(CONVERSATION_BATCH);
-
-  if (ticketError)
-    throw new Error(
-      `Falha ao consultar atendimentos antigos: ${ticketError.message}`,
-    );
-  const ticketIds = (conversations ?? []).map((item) => item.id);
-  if (!ticketIds.length) return 0;
-
-  const { data: rows, error: messageError } = await admin
-    .from("support_messages")
-    .select("id,message,attachment_path")
-    .in("ticket_id", ticketIds)
-    .not("attachment_path", "is", null)
-    .limit(MESSAGE_BATCH);
-
-  if (messageError)
-    throw new Error(
-      `Falha ao consultar anexos de suporte: ${messageError.message}`,
-    );
-  const messages = (rows ?? []) as AttachmentRow[];
-  if (!messages.length) return 0;
-
-  await deleteStoragePaths(
-    messages.flatMap((item) =>
-      item.attachment_path ? [item.attachment_path] : [],
-    ),
-  );
-
-  for (const item of messages) {
-    const cleanMessage = item.message?.trim();
-    const { error } = await admin
-      .from("support_messages")
-      .update({
-        message:
-          cleanMessage ||
-          "📷 Imagem removida automaticamente após o período de retenção.",
-        attachment_path: null,
-        attachment_name: null,
-        attachment_type: null,
-        attachment_deleted_at: deletedAt,
-      })
-      .eq("id", item.id)
-      .eq("attachment_path", item.attachment_path);
-
-    if (error)
-      throw new Error(
-        `Falha ao atualizar mensagem de suporte: ${error.message}`,
-      );
+  if (!batch.length) return { preview, hours, supportDays, totalDeleted: 0 };
+  const paths = batch.filter(row => row.object_present).map(row => row.path);
+  if (paths.length) {
+    const { error: storageError } = await admin.storage.from(CHAT_ATTACHMENT_BUCKET).remove(paths);
+    if (storageError) throw new Error("Falha na remoção dos anexos. O lote poderá ser retomado.");
   }
-
-  return messages.length;
-}
-
-export async function cleanupExpiredChatAttachments() {
-  const retentionDays = getRetentionDays();
-  const now = new Date();
-  const cutoff = new Date(now.getTime() - retentionDays * 24 * 60 * 60 * 1000);
-  const deletedAt = now.toISOString();
-
-  const [ordersDeleted, supportDeleted] = await Promise.all([
-    cleanupOrderAttachments(cutoff.toISOString(), deletedAt),
-    cleanupSupportAttachments(cutoff.toISOString(), deletedAt),
-  ]);
-
-  return {
-    retentionDays,
-    cutoff: cutoff.toISOString(),
-    ordersDeleted,
-    supportDeleted,
-    totalDeleted: ordersDeleted + supportDeleted,
-  };
+  const { data: completed, error: finishError } = await admin.rpc("finish_chat_cleanup", { p_tokens: batch.map(row => row.token) });
+  if (finishError || completed !== batch.length) throw new Error("Limpeza de anexos incompleta. A próxima execução reconciliará o lote.");
+  console.info("[chat-attachments] limpeza concluída", { totalDeleted: paths.length, finalized: completed, hours, supportDays });
+  return { preview, hours, supportDays, totalDeleted: paths.length, finalized: completed };
 }
