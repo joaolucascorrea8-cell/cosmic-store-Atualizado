@@ -122,7 +122,14 @@ async function fillNew(page,game,cat,name='Dragon'){
  await page.locator('#editor-game').selectOption(game);await page.locator('#editor-category').selectOption(cat);
  await page.locator('#editor-name').fill(name);await page.locator('#editor-price').fill('20,00');await page.locator('#editor-stock').fill('10');await page.locator('#editor-active').selectOption('true');
 }
-async function save(page){await page.locator('button[name=save_action][value=stay]').click();await page.getByRole('status').filter({hasText:/Produto cadastrado|Produto atualizado/}).waitFor();await page.waitForFunction(()=>!!document.querySelector('form:has(#editor-name) input[name=product_id]')?.value);return page.locator('form:has(#editor-name) input[name=product_id]').inputValue()}
+async function save(page) {
+  const button=page.locator('button[name=save_action][value=stay]:visible');
+  const product=page.locator('form:visible:has(#editor-name) input[name=product_id]');
+  await button.click();
+  await page.getByRole('status').filter({hasText:/Produto cadastrado|Produto atualizado/}).waitFor();
+  await product.waitFor({state:'attached'});
+  return product.inputValue();
+}
 (async()=>{try{
  db=await createDatabase();
  await db.query("insert into games(id,name,slug) values($1,'King Legacy','king-legacy')",[gameKL]);
