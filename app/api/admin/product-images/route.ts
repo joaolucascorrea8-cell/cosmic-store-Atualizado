@@ -6,6 +6,8 @@ import {
   PRODUCT_IMAGE_MAX_BYTES,
   PRODUCT_IMAGE_TYPES,
 } from "@/lib/product-images";
+import { prepareCatalogImage } from "@/lib/catalog-image-optimization";
+import { preparedCatalogNames } from "@/lib/catalog-image-url";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 const extensions: Record<string, string> = {
@@ -41,7 +43,10 @@ function matchesFileSignature(bytes: Uint8Array, type: string) {
 export async function POST(request: Request) {
   try {
     await requireAdmin();
-
+  } catch {
+    return NextResponse.json({ error: "Você precisa estar conectado como administrador." }, { status: 403 });
+  }
+  try {
     const formData = await request.formData();
     const image = formData.get("image");
 
@@ -79,16 +84,36 @@ export async function POST(request: Request) {
       );
     }
 
-    const path = `${randomUUID()}.${extensions[image.type]}`;
-    const supabase = createAdminClient();
-    const { error } = await supabase.storage
-      .from(PRODUCT_IMAGE_BUCKET)
-      .upload(path, bytes, {
-        contentType: image.type,
-        cacheControl: "31536000",
-        upsert: false,
-      });
+    const bucket = createAdminClient().storage.from(PRODUCT_IMAGE_BUCKET);
+    const uploadOptions = { cacheControl: "31536000", upsert: false };
+    let path = `${randomUUID()}.${extensions[image.type]}`;
+    let content: { bytes: Uint8Array; mime: string } = { bytes, mime: image.type };
+    if (formData.get("purpose") !== "campaign") {
+      let prepared;
+      try {
+        prepared = await prepareCatalogImage(Buffer.from(bytes), image.type, formData.get("preserveOriginal") === "1");
+      } catch {
+        return NextResponse.json(
+          { error: "Use uma imagem estática válida de até 20 megapixels em PNG, JPG ou WEBP." },
+          { status: 400 },
+        );
+      }
+      const names = preparedCatalogNames(randomUUID().replaceAll("-", ""), prepared.main.extension, Boolean(prepared.preview));
+      if (prepared.preview && names.preview) {
+        const { error } = await bucket.upload(names.preview, prepared.preview, { ...uploadOptions, contentType: "image/webp" });
+        if (error) {
+          // A main file published without the pair marker never asks for the thumbnail.
+          path = preparedCatalogNames(randomUUID().replaceAll("-", ""), prepared.main.extension, false).main;
+        } else {
+          path = names.main;
+        }
+      } else {
+        path = names.main;
+      }
+      content = prepared.main;
+    }
 
+    const { error } = await bucket.upload(path, content.bytes, { ...uploadOptions, contentType: content.mime });
     if (error) {
       console.error("Erro ao enviar imagem de produto:", error.message);
       return NextResponse.json(
@@ -97,15 +122,13 @@ export async function POST(request: Request) {
       );
     }
 
-    const { data } = supabase.storage
-      .from(PRODUCT_IMAGE_BUCKET)
-      .getPublicUrl(path);
+    const { data } = bucket.getPublicUrl(path);
 
     return NextResponse.json({ url: data.publicUrl });
   } catch {
     return NextResponse.json(
-      { error: "Você precisa estar conectado como administrador." },
-      { status: 403 },
+      { error: "Não foi possível processar a imagem." },
+      { status: 500 },
     );
   }
 }

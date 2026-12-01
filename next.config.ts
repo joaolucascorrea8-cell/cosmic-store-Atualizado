@@ -14,6 +14,8 @@ const nextConfig: NextConfig = {
     root: process.cwd(),
   },
   images: {
+    // Keep Next defaults and include the prebuilt catalog thumbnail width.
+    imageSizes: [32, 48, 64, 96, 128, 256, 384, 480],
     remotePatterns: supabaseUrl
       ? [new URL("/storage/v1/object/public/product-images/**", supabaseUrl)]
       : [],

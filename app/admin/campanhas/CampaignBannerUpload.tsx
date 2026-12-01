@@ -27,6 +27,7 @@ export default function CampaignBannerUpload({
     try {
       const body = new FormData();
       body.append("image", file);
+      body.set("purpose", "campaign");
       const response = await fetch("/api/admin/product-images", {
         method: "POST",
         body,
