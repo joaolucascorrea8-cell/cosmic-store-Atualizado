@@ -1,0 +1,59 @@
+name: Cosmic Store - migrar imagens do catálogo (manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: "plan = simular sem gravar; pilot = 5 imagens; next15 = próximas 15"
+        required: true
+        type: choice
+        default: plan
+        options:
+          - plan
+          - pilot
+          - next15
+      confirmation:
+        description: "Para gravar, digite MIGRAR-IMAGENS (deixe vazio para plan)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cosmic-store-catalog-migration
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    environment: production-migration
+    timeout-minutes: 30
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Node 24
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Instalar dependências fixadas
+        run: npm ci
+      - name: Validar confirmação antes de qualquer operação
+        env:
+          MIGRATION_MODE: ${{ inputs.operation }}
+          MIGRATION_CONFIRMATION: ${{ inputs.confirmation }}
+        run: |
+          if [ "$MIGRATION_MODE" != "plan" ] && [ "$MIGRATION_CONFIRMATION" != "MIGRAR-IMAGENS" ]; then
+            echo "Operação bloqueada: confirmação explícita obrigatória."
+            exit 1
+          fi
+      - name: Executar simulação / lote autorizado
+        env:
+          COSMIC_MIGRATION_STORAGE_KEY: ${{ secrets.COSMIC_MIGRATION_STORAGE_KEY }}
+          MIGRATION_MODE: ${{ inputs.operation }}
+          MIGRATION_CONFIRMATION: ${{ inputs.confirmation }}
+        run: node --import tsx scripts/migrate-catalog-images-actions.ts
