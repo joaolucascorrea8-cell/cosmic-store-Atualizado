@@ -4,7 +4,8 @@
       "audit/cosmic-store-20261111": false,
       "perf/cosmic-store-20261112": false,
       "fix/checkout-compras-consecutivas": false,
-      "feature/retencao-anexos": false
+      "feature/retencao-anexos": false,
+      "perf/imagens-catalogo": false
     }
   },
   "crons": [

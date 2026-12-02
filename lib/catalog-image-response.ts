@@ -1,16 +1,27 @@
 import sharp from "sharp";
 import { createHash } from "node:crypto";
-import { CATALOG_IMAGE_WIDTHS } from "./catalog-image-url";
+import {
+  CATALOG_DETAIL_WIDTH, CATALOG_IMAGE_WIDTHS, CATALOG_PREVIEW_WIDTH,
+  catalogPreviewFile, isPreparedCatalogImage,
+} from "./catalog-image-url";
+
+function validWidth(file: string, width: number) {
+  return isPreparedCatalogImage(file)
+    ? width === CATALOG_DETAIL_WIDTH || (width === CATALOG_PREVIEW_WIDTH && Boolean(catalogPreviewFile(file)))
+    : CATALOG_IMAGE_WIDTHS.includes(width);
+}
 
 // No URL input: only a public file inside the configured product-images bucket.
 async function renderCatalogImage(request: Request, root: string | undefined, fetcher: typeof fetch) {
   const url = new URL(request.url), file = url.searchParams.get("file") ?? "";
   const width = Number(url.searchParams.get("w"));
-  if (!root || !/^[a-zA-Z0-9_-]+\.(png|jpe?g|webp)$/i.test(file) || !CATALOG_IMAGE_WIDTHS.includes(width))
+  if (!root || !/^[a-zA-Z0-9_-]+\.(png|jpe?g|webp)$/i.test(file) || !validWidth(file, width))
     return new Response("Imagem inválida", { status: 400 });
   const maxBytes = 5 * 1024 * 1024;
   try {
-    const source = new URL(`/storage/v1/object/public/product-images/${file}`, root);
+    const prepared = isPreparedCatalogImage(file);
+    const sourceFile = width === CATALOG_PREVIEW_WIDTH ? catalogPreviewFile(file) ?? file : file;
+    const source = new URL(`/storage/v1/object/public/product-images/${sourceFile}`, root);
     const upstream = await fetcher(source, { redirect: "error", signal: AbortSignal.timeout(8000) });
     if (!upstream.ok || !upstream.body) return new Response("Imagem indisponível", { status: upstream.status === 404 ? 404 : 502 });
     if (Number(upstream.headers.get("content-length")) > maxBytes) {
@@ -31,6 +42,14 @@ async function renderCatalogImage(request: Request, root: string | undefined, fe
       input.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10])) ||
       (input.toString("ascii", 0, 4) === "RIFF" && input.toString("ascii", 8, 12) === "WEBP");
     if (!raster) return new Response("Formato inválido", { status: 415 });
+    if (prepared) {
+      const contentType = input[0] === 0xff ? "image/jpeg" : input[0] === 137 ? "image/png" : "image/webp";
+      return new Response(new Uint8Array(input), { headers: {
+        "Content-Type": contentType,
+        "X-Content-Type-Options": "nosniff",
+        "Cache-Control": "public, max-age=31536000, s-maxage=31536000, immutable",
+      } });
+    }
     const metadata = await sharp(input, { limitInputPixels: 20000000 }).metadata();
     if (!["png", "jpeg", "webp"].includes(metadata.format ?? "")) return new Response("Formato inválido", { status: 415 });
     const output = await sharp(input, { limitInputPixels: 20000000 }).rotate()
@@ -80,7 +99,10 @@ export function createCatalogImageResponder({ now = Date.now, ttlMs = 15 * 60_00
   return async function respond(request: Request, root: string | undefined, fetcher: typeof fetch = fetch) {
     const url = new URL(request.url), file = url.searchParams.get("file") ?? "", width = Number(url.searchParams.get("w"));
     // A validação também precede qualquer consulta ao cache.
-    if (!root || !/^[a-zA-Z0-9_-]+\.(png|jpe?g|webp)$/i.test(file) || !CATALOG_IMAGE_WIDTHS.includes(width)) return new Response("Imagem inválida", { status: 400 });
+    if (!root || !/^[a-zA-Z0-9_-]+\.(png|jpe?g|webp)$/i.test(file) || !validWidth(file, width)) return new Response("Imagem inválida", { status: 400 });
+    if (isPreparedCatalogImage(file) && url.search !== `?file=${file}&w=${width}`) {
+      return new Response("Imagem inválida", { status: 400 });
+    }
     const key = JSON.stringify([root, file, width]);
     let result = completed.get(key);
     if (result && result.expires <= now()) { remove(key); result = undefined; }

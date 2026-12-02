@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
+const sharp = require('sharp');
 const { randomUUID } = require('node:crypto');
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
@@ -14,6 +15,7 @@ const base = 'http://127.0.0.1:3120';
 const api = 'http://127.0.0.1:54328';
 const results = [], adapterErrors = [], browserErrors = [], externalRequests = [];
 let db, server, app, browser;
+const catalogUploads = new Map();
 const now = new Date().toISOString();
 const gameKL = '30000000-0000-4000-8000-000000000002';
 const catKL = '40000000-0000-4000-8000-000000000002';
@@ -35,6 +37,19 @@ async function adapter(req, res) {
   const u = new URL(req.url,api);
   const send = data => res.end(JSON.stringify(data));
   if(u.pathname.startsWith('/realtime/')) { res.statusCode=503; return send({message:'Realtime não simulado; polling disponível'}); }
+  if(req.method==='POST' && u.pathname.startsWith('/storage/v1/object/product-images/')) {
+    const name=u.pathname.split('/').at(-1);
+    const chunks=[];
+    for await (const chunk of req) chunks.push(chunk);
+    catalogUploads.set(name,{bytes:Buffer.concat(chunks),mime:req.headers['content-type']});
+    return send({Key:'product-images/'+name});
+  }
+  if(req.method==='GET' && u.pathname.startsWith('/storage/v1/object/public/product-images/catalog-v1-')) {
+    const file=catalogUploads.get(u.pathname.split('/').at(-1));
+    if (!file) { res.statusCode=404; return res.end(); }
+    res.setHeader('Content-Type',file.mime);
+    return res.end(file.bytes);
+  }
   if(req.method==='GET' && u.pathname==='/storage/v1/object/public/product-images/catalog-fixture.png') {
     res.setHeader('Content-Type','image/png');
     return res.end(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aVv0AAAAASUVORK5CYII=','base64'));
@@ -107,7 +122,14 @@ async function fillNew(page,game,cat,name='Dragon'){
  await page.locator('#editor-game').selectOption(game);await page.locator('#editor-category').selectOption(cat);
  await page.locator('#editor-name').fill(name);await page.locator('#editor-price').fill('20,00');await page.locator('#editor-stock').fill('10');await page.locator('#editor-active').selectOption('true');
 }
-async function save(page){await page.locator('button[name=save_action][value=stay]').click();await page.getByRole('status').filter({hasText:/Produto cadastrado|Produto atualizado/}).waitFor();await page.waitForFunction(()=>!!document.querySelector('form:has(#editor-name) input[name=product_id]')?.value);return page.locator('form:has(#editor-name) input[name=product_id]').inputValue()}
+async function save(page) {
+  const button=page.locator('button[name=save_action][value=stay]:visible');
+  const product=page.locator('form:visible:has(#editor-name) input[name=product_id]');
+  await button.click();
+  await page.getByRole('status').filter({hasText:/Produto cadastrado|Produto atualizado/}).waitFor();
+  await product.waitFor({state:'attached'});
+  return product.inputValue();
+}
 (async()=>{try{
  db=await createDatabase();
  await db.query("insert into games(id,name,slug) values($1,'King Legacy','king-legacy')",[gameKL]);
@@ -153,6 +175,51 @@ async function save(page){await page.locator('button[name=save_action][value=sta
  await check('9 identificadores correspondem aos jogos e são únicos',async()=>{const r=await db.query('select p.id,p.slug,p.category_id,g.slug as game_slug from products p join categories c on c.id=p.category_id join games g on g.id=c.game_id');assert.equal(new Set(r.rows.map(x=>x.slug)).size,r.rows.length);for(const x of r.rows.filter(x=>![ids.a,ids.b].includes(x.id)))assert.ok(x.slug.startsWith(x.game_slug+'-'));assert.equal((await row('select slug from products where id=$1',[ids.a])).slug,'dragon');return `${r.rows.length} identificadores verificados`});
  await check('10 validação de preço e categoria + mensagem inline',async()=>{await fillNew(p,gameKL,catKL,'Produto inválido');const count=Number((await row('select count(*) from products')).count);await p.locator('#editor-price').fill('abc');await p.locator('button[name=save_action][value=stay]').click();await p.getByRole('alert').filter({hasText:'Informe um preço válido'}).waitFor();assert.equal(Number((await row('select count(*) from products')).count),count);await p.locator('#editor-price').fill('20');await p.locator('#editor-category').selectOption('');await p.locator('button[name=save_action][value=stay]').click();assert.equal(await p.locator('#editor-category').evaluate(e=>e.validity.valueMissing),true);assert.equal(Number((await row('select count(*) from products')).count),count);return 'preço recusado no servidor; categoria obrigatória no navegador; nenhuma gravação'});
  await check('10b identificador manual inválido é recusado no servidor',async()=>{await fillNew(p,gameKL,catKL,'Produto inválido');await p.getByText('Opções avançadas',{exact:false}).first().click();await p.getByLabel('Definir identificador da página manualmente').check();await p.locator('#editor-slug').fill('INVALIDO!');const before=Number((await row('select count(*) from products')).count);await p.locator('button[name=save_action][value=stay]').click();await p.getByRole('alert').filter({hasText:'Informe um identificador válido.'}).waitFor();assert.equal(Number((await row('select count(*) from products')).count),before);return 'erro inline; nenhuma gravação'});
+ await check('11 upload otimizado, detalhe, miniatura e fallback sem alterar o arquivo original',async()=>{
+   const source=await sharp({create:{width:1300,height:850,channels:4,background:'#9033cc88'}})
+     .png({compressionLevel:0}).toBuffer();
+   await p.goto(base+'/admin/produtos/'+ids.a+'/editar');
+   const request=await p.request.post(base+'/api/admin/product-images',{multipart:{
+     image:{name:'fixture.png',mimeType:'image/png',buffer:source},
+   }});
+   assert.equal(request.status(),200,await request.text());
+   const url=(await request.json()).url;
+   const file=url.split('/').at(-1);
+   assert.match(file,/^catalog-v1-pair-.+\.webp$/);
+   const detail=await p.request.get(base+'/api/catalog-image?file='+file+'&w=1200');
+   const thumbnail=await p.request.get(base+'/api/catalog-image?file='+file+'&w=480');
+   assert.match(thumbnail.headers()['cache-control'],/immutable/);
+   assert.equal((await sharp(await detail.body()).metadata()).width,1200);
+   assert.equal((await sharp(await thumbnail.body()).metadata()).width,480);
+   await db.query('update products set image_url=$2 where id=$1',[ids.a,url]);
+   let blockedThumbnails=0;
+   const preventThumbnail = async route => {
+     if(new URL(route.request().url()).searchParams.get('w')==='480') {
+       blockedThumbnails++;
+       await route.fulfill({status:404,body:'fixture'});
+     } else {
+       await route.continue();
+     }
+   };
+   const mobile=await context();
+   try {
+     const page=await mobile.newPage();
+     await page.setViewportSize({width:390,height:780});
+     await page.route('**/api/catalog-image?*',preventThumbnail);
+     // The editor preview has a fixed display width, so it requests the thumbnail first.
+     await page.goto(base+'/admin/produtos/'+ids.a+'/editar');
+     const image=page.getByRole('img',{name:'Prévia da imagem do produto',exact:true});
+     await image.scrollIntoViewIfNeeded();
+     await page.waitForFunction(name=>[...document.images].some(el=>el.alt==='Prévia da imagem do produto'&&el.naturalWidth>0&&el.currentSrc.includes(name)&&el.currentSrc.includes('w=1200')),file);
+     assert.ok(blockedThumbnails>0);
+   } finally { await mobile.close(); }
+   const keep=await p.request.post(base+'/api/admin/product-images',{multipart:{
+     preserveOriginal:'1',image:{name:'fixture.png',mimeType:'image/png',buffer:source},
+   }});
+   assert.equal(keep.status(),200);
+   const originalFile=(await keep.json()).url.split('/').at(-1);
+   assert.ok(catalogUploads.get(originalFile).bytes.equals(source));
+ });
  await ctx.close();
  console.log(JSON.stringify({results,adapterErrors,browserErrors,externalRequests:[...new Set(externalRequests)]},null,2));
  fs.writeFileSync('/tmp/cosmic-admin-catalog-results.json',JSON.stringify({results,adapterErrors,browserErrors,externalRequests:[...new Set(externalRequests)]},null,2));

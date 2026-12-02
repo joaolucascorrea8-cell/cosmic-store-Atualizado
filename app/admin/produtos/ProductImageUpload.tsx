@@ -29,6 +29,7 @@ export default function ProductImageUpload({
   const [imageUrl, setImageUrl] = useState(defaultValue ?? "");
   const [uploading, setUploading] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const [preserveOriginal, setPreserveOriginal] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function uploadImage(file: File) {
@@ -50,6 +51,7 @@ export default function ProductImageUpload({
     try {
       const body = new FormData();
       body.append("image", file);
+      if (preserveOriginal) body.set("preserveOriginal", "1");
 
       const response = await fetch("/api/admin/product-images", {
         method: "POST",
@@ -111,6 +113,10 @@ export default function ProductImageUpload({
   return (
     <div>
       <input type="hidden" id={inputId} name="image_url" value={imageUrl} />
+      <label className="mb-2 flex items-center gap-2 text-xs text-zinc-300">
+        <input type="checkbox" checked={preserveOriginal} onChange={(event) => setPreserveOriginal(event.target.checked)} />
+        Preservar o arquivo original na visualização ampliada
+      </label>
       <input
         ref={inputRef}
         type="file"
