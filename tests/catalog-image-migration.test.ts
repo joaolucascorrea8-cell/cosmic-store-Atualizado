@@ -19,7 +19,7 @@ test("lotes seguintes ignoram referências já migradas e são limitados a 15", 
   const paths = Array.from({ length: 30 }, (_, index) => `${String(index).padStart(2, "0")}.png`);
   assert.deepEqual(selectCatalogMigrationFiles(paths, "next15"), paths.slice(0, 15));
   assert.deepEqual(selectCatalogMigrationFiles([], "next15"), []);
-  assert.equal(CATALOG_IMAGE_FIELDS.length, 6);
+  assert.equal(CATALOG_IMAGE_FIELDS.length, 5);
   assert.equal(validMigrationMode("plan"), true);
   assert.equal(validMigrationMode("pilot"), true);
   assert.equal(validMigrationMode("delete"), false);
