@@ -7,7 +7,6 @@ export const CATALOG_IMAGE_FIELDS = [
   { table: "games", column: "image_url" },
   { table: "game_servers", column: "image_url" },
   { table: "combos", column: "image_url" },
-  { table: "campaigns", column: "banner_url" },
 ] as const;
 
 // Arquivos identificados pelo nome e pelo total de ~12,92 MB informado no piloto.
