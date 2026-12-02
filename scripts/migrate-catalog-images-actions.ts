@@ -54,7 +54,8 @@ async function main() {
       console.log(`IGNORADA por não reduzir bytes: ${name}`);
       continue;
     }
-    for (const bytes of [mainBytes, previewBytes].filter((v): v is Buffer => Boolean(v))) {
+    for (const bytes of [mainBytes, previewBytes]) {
+      if (!bytes) continue;
       const metadata = await sharp(bytes, { limitInputPixels: 20_000_000, failOn: "error" }).metadata();
       if (!metadata.width || !metadata.height) throw new Error(`Imagem convertida inválida: ${name}`);
     }
