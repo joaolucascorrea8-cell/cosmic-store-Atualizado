@@ -87,6 +87,7 @@ export async function POST(request: Request) {
     const bucket = createAdminClient().storage.from(PRODUCT_IMAGE_BUCKET);
     const uploadOptions = { cacheControl: "31536000", upsert: false };
     let path = `${randomUUID()}.${extensions[image.type]}`;
+    let uploadedPreview: string | null = null;
     let content: { bytes: Uint8Array; mime: string } = { bytes, mime: image.type };
     if (formData.get("purpose") !== "campaign") {
       let prepared;
@@ -106,6 +107,7 @@ export async function POST(request: Request) {
           path = preparedCatalogNames(randomUUID().replaceAll("-", ""), prepared.main.extension, false).main;
         } else {
           path = names.main;
+          uploadedPreview = names.preview;
         }
       } else {
         path = names.main;
@@ -113,13 +115,27 @@ export async function POST(request: Request) {
       content = prepared.main;
     }
 
-    const { error } = await bucket.upload(path, content.bytes, { ...uploadOptions, contentType: content.mime });
-    if (error) {
-      console.error("Erro ao enviar imagem de produto:", error.message);
-      return NextResponse.json(
-        { error: "Não foi possível enviar a imagem ao Supabase." },
-        { status: 500 },
-      );
+    let mainUploaded = false;
+    try {
+      const { error } = await bucket.upload(path, content.bytes, { ...uploadOptions, contentType: content.mime });
+      if (error) {
+        console.error("Erro ao enviar imagem de produto:", error.message);
+        return NextResponse.json(
+          { error: "Não foi possível enviar a imagem ao Supabase." },
+          { status: 500 },
+        );
+      }
+      mainUploaded = true;
+    } finally {
+      // Compensate only the preview created by this upload attempt.
+      if (!mainUploaded && uploadedPreview) {
+        try {
+          const { error } = await bucket.remove([uploadedPreview]);
+          if (error) throw error;
+        } catch (error) {
+          console.error("Erro ao remover miniatura após falha no envio:", uploadedPreview, error);
+        }
+      }
     }
 
     const { data } = bucket.getPublicUrl(path);
